@@ -7,7 +7,7 @@ export interface ModelUsage {
 export type ProviderStatus = 'ok' | 'auth_error' | 'rate_limited' | 'disabled' | 'error';
 
 // Provider-specific metrics, narrowed by `kind`. Claude reports Extra Usage;
-// Kimi reports parallel sessions; GPT reports nothing extra.
+// Kimi reports parallel sessions; GPT and OpenCode Go report nothing extra.
 export type ProviderExtra =
 	| { kind: 'extra_usage'; enabled: boolean; percent: number }
 	| { kind: 'parallel'; used: number; limit: number }
@@ -22,6 +22,9 @@ export interface ProviderUsage {
 	sessionResetsAt?: string;
 	weeklyPercent: number;
 	weeklyResetsAt?: string;
+	// null for providers with no monthly window (all but OpenCode Go).
+	monthlyPercent?: number | null;
+	monthlyResetsAt?: string;
 	models: ModelUsage[];
 	extra: ProviderExtra;
 	errorMessage?: string;

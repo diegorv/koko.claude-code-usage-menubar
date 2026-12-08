@@ -2,7 +2,7 @@
 // ProviderSettings in src-tauri/src/state/provider_settings.rs: the frontend
 // persists it in settings.json, Rust keeps the copy the poller reads.
 
-export type ProviderId = 'claude' | 'kimi' | 'gpt';
+export type ProviderId = 'claude' | 'kimi' | 'gpt' | 'opencode';
 
 export interface ProviderToggle {
 	enabled: boolean;
@@ -11,22 +11,25 @@ export interface ProviderToggle {
 
 export type ProviderSettings = Record<ProviderId, ProviderToggle>;
 
-export const PROVIDER_IDS: ProviderId[] = ['claude', 'kimi', 'gpt'];
+export const PROVIDER_IDS: ProviderId[] = ['claude', 'kimi', 'gpt', 'opencode'];
 
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
 	claude: 'Claude',
 	kimi: 'Kimi',
-	gpt: 'GPT'
+	gpt: 'GPT',
+	opencode: 'OpenCode Go'
 };
 
 // Rows the 22px tray icon fits. Kept in sync with MAX_ROWS in tray_icon.rs.
 export const MAX_TRAY_PROVIDERS = 2;
 
-// Same defaults as Rust: GPT is opt-in, see ProviderSettings::default.
+// Same defaults as Rust: GPT is opt-in and OpenCode Go starts off the tray,
+// see ProviderSettings::default.
 export const DEFAULT_PROVIDER_SETTINGS: ProviderSettings = {
 	claude: { enabled: true, tray: true },
 	kimi: { enabled: true, tray: true },
-	gpt: { enabled: false, tray: false }
+	gpt: { enabled: false, tray: false },
+	opencode: { enabled: true, tray: false }
 };
 
 export function trayCount(settings: ProviderSettings): number {

@@ -12,13 +12,38 @@ import {
 const allOn: ProviderSettings = {
 	claude: { enabled: true, tray: true },
 	kimi: { enabled: true, tray: true },
-	gpt: { enabled: true, tray: false }
+	gpt: { enabled: true, tray: false },
+	opencode: { enabled: true, tray: false }
 };
 
 describe('provider settings', () => {
 	it('defaults to the pre-setting behaviour with GPT opt-in', () => {
 		expect(trayCount(DEFAULT_PROVIDER_SETTINGS)).toBe(2);
 		expect(DEFAULT_PROVIDER_SETTINGS.gpt.enabled).toBe(false);
+	});
+
+	it('has OpenCode Go on by default but off the tray', () => {
+		// Same as Rust's ProviderSettings::default — a mismatch would show one
+		// state in Settings while the poller acts on another.
+		expect(DEFAULT_PROVIDER_SETTINGS.opencode).toEqual({ enabled: true, tray: false });
+	});
+
+	it('gives OpenCode Go its default when the saved settings predate it', () => {
+		const saved = {
+			claude: { enabled: true, tray: false },
+			kimi: { enabled: true, tray: true },
+			gpt: { enabled: true, tray: true }
+		};
+		const settings = normalizeProviderSettings(saved);
+		expect(settings.opencode).toEqual(DEFAULT_PROVIDER_SETTINGS.opencode);
+		expect(settings.gpt).toEqual(saved.gpt);
+	});
+
+	it('counts OpenCode Go against the tray cap', () => {
+		expect(withTray(allOn, 'opencode', true)).toBe(allOn);
+		const next = withTray(withTray(allOn, 'kimi', false), 'opencode', true);
+		expect(next.opencode.tray).toBe(true);
+		expect(trayCount(next)).toBe(MAX_TRAY_PROVIDERS);
 	});
 
 	it('refuses a third tray provider', () => {

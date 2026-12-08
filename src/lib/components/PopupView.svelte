@@ -34,12 +34,19 @@
 	// Three states, not two: a keychain that won't answer is not the same as
 	// a key that isn't there, and telling the user "Not saved" about a stored
 	// key sends them to paste it again — the one action that cannot help.
-	let keyStatus = $state<'saved' | 'none' | 'unknown'>('none');
-	let kimiKeyInput = $state('');
-	let kimiKeyBusy = $state(false);
-	let kimiKeyError = $state('');
-
+	type KeyStatus = 'saved' | 'none' | 'unknown';
 	const keyStatusLabel = { saved: 'Saved', none: 'Not saved', unknown: 'Unknown' };
+
+	// Providers whose key is pasted here. `provider` is also the middle of the
+	// command names: save_<provider>_key, delete_<provider>_key, has_<provider>_key.
+	type KeyProvider = 'kimi' | 'opencode';
+	const KEY_FIELDS: { provider: KeyProvider; label: string }[] = [
+		{ provider: 'kimi', label: 'Kimi API Key' },
+		{ provider: 'opencode', label: 'OpenCode Go API Key' }
+	];
+
+	const emptyKeyField = () => ({ status: 'none' as KeyStatus, input: '', busy: false, error: '' });
+	let keyFields = $state({ kimi: emptyKeyField(), opencode: emptyKeyField() });
 
 	let providerSettings = $state<ProviderSettings>(appState.providerSettings);
 	let providerSettingsError = $state('');
@@ -57,52 +64,56 @@
 		}
 	}
 
-	async function refreshKeyStatus() {
+	async function refreshKeyStatus(provider: KeyProvider) {
+		const field = keyFields[provider];
 		try {
-			keyStatus = (await invoke<boolean>('has_kimi_key')) ? 'saved' : 'none';
+			field.status = (await invoke<boolean>(`has_${provider}_key`)) ? 'saved' : 'none';
 		} catch {
-			keyStatus = 'unknown';
+			field.status = 'unknown';
 		}
 	}
 
 	async function toggleSettings() {
 		settingsOpen = !settingsOpen;
-		kimiKeyError = '';
-		if (!settingsOpen) {
+		for (const { provider } of KEY_FIELDS) {
+			keyFields[provider].error = '';
 			// Drop an unsubmitted draft so a pasted key doesn't linger in the DOM.
-			kimiKeyInput = '';
-			return;
+			if (!settingsOpen) keyFields[provider].input = '';
 		}
-		await refreshKeyStatus();
+		if (!settingsOpen) return;
+		// Together: each check is its own keychain subprocess.
+		await Promise.all(KEY_FIELDS.map(({ provider }) => refreshKeyStatus(provider)));
 	}
 
-	async function handleSaveKimiKey() {
-		const key = kimiKeyInput.trim();
-		if (!key || kimiKeyBusy) return;
-		kimiKeyBusy = true;
-		kimiKeyError = '';
+	async function handleSaveKey(provider: KeyProvider) {
+		const field = keyFields[provider];
+		const key = field.input.trim();
+		if (!key || field.busy) return;
+		field.busy = true;
+		field.error = '';
 		try {
-			await invoke('save_kimi_key', { key });
-			keyStatus = 'saved';
-			kimiKeyInput = '';
+			await invoke(`save_${provider}_key`, { key });
+			field.status = 'saved';
+			field.input = '';
 		} catch (e) {
-			kimiKeyError = String(e);
+			field.error = String(e);
 		} finally {
-			kimiKeyBusy = false;
+			field.busy = false;
 		}
 	}
 
-	async function handleRemoveKimiKey() {
-		if (kimiKeyBusy) return;
-		kimiKeyBusy = true;
-		kimiKeyError = '';
+	async function handleRemoveKey(provider: KeyProvider) {
+		const field = keyFields[provider];
+		if (field.busy) return;
+		field.busy = true;
+		field.error = '';
 		try {
-			await invoke('delete_kimi_key');
-			keyStatus = 'none';
+			await invoke(`delete_${provider}_key`);
+			field.status = 'none';
 		} catch (e) {
-			kimiKeyError = String(e);
+			field.error = String(e);
 		} finally {
-			kimiKeyBusy = false;
+			field.busy = false;
 		}
 	}
 
@@ -152,8 +163,10 @@
 		// Re-fit whenever what we render changes.
 		void usage;
 		void settingsOpen;
-		void kimiKeyError;
-		void keyStatus;
+		for (const { provider } of KEY_FIELDS) {
+			void keyFields[provider].error;
+			void keyFields[provider].status;
+		}
 		void providerSettings;
 		void providerSettingsError;
 		fitWindowToContent();
@@ -245,6 +258,21 @@
 						{/if}
 					</div>
 
+					{#if provider.monthlyPercent != null}
+						<div class="usage-row">
+							<div class="usage-label">
+								<span>Monthly</span>
+								<span class="percent">{provider.monthlyPercent}%</span>
+							</div>
+							<ProgressBar percent={provider.monthlyPercent} color={barColor(provider.monthlyPercent, '#3fa0c9')} />
+							{#if provider.monthlyResetsAt}
+								<span class="reset-time">
+									Resets in {formatTimeRemaining(provider.monthlyResetsAt)}
+								</span>
+							{/if}
+						</div>
+					{/if}
+
 					{#if provider.extra.kind === 'extra_usage'}
 						{@const extra = provider.extra}
 						<div class="usage-row">
@@ -334,47 +362,50 @@
 				{#if providerSettingsError}
 					<span class="settings-error">{providerSettingsError}</span>
 				{/if}
-				<div class="settings-header settings-section">
-					<span>Kimi API Key</span>
-					<span
-						class="key-status"
-						class:saved={keyStatus === 'saved'}
-						class:unknown={keyStatus === 'unknown'}
-					>
-						{keyStatusLabel[keyStatus]}
-					</span>
-				</div>
-				{#if keyStatus === 'unknown'}
-					<span class="settings-hint">
-						The keychain didn't answer, so a stored key can't be confirmed.
-						Pasting again is safe — it replaces whatever is there.
-					</span>
-				{/if}
-				<input
-					type="password"
-					class="key-input"
-					placeholder="Paste key here"
-					bind:value={kimiKeyInput}
-				/>
-				{#if kimiKeyError}
-					<span class="settings-error">{kimiKeyError}</span>
-				{/if}
-				<div class="settings-actions">
-					<button
-						class="action-btn"
-						onclick={handleSaveKimiKey}
-						disabled={kimiKeyBusy || kimiKeyInput.trim() === ''}
-					>
-						Save
-					</button>
-					<button
-						class="action-btn"
-						onclick={handleRemoveKimiKey}
-						disabled={kimiKeyBusy || keyStatus === 'none'}
-					>
-						Remove
-					</button>
-				</div>
+				{#each KEY_FIELDS as { provider, label } (provider)}
+					{@const field = keyFields[provider]}
+					<div class="settings-header settings-section">
+						<span>{label}</span>
+						<span
+							class="key-status"
+							class:saved={field.status === 'saved'}
+							class:unknown={field.status === 'unknown'}
+						>
+							{keyStatusLabel[field.status]}
+						</span>
+					</div>
+					{#if field.status === 'unknown'}
+						<span class="settings-hint">
+							The keychain didn't answer, so a stored key can't be confirmed.
+							Pasting again is safe — it replaces whatever is there.
+						</span>
+					{/if}
+					<input
+						type="password"
+						class="key-input"
+						placeholder="Paste key here"
+						bind:value={keyFields[provider].input}
+					/>
+					{#if field.error}
+						<span class="settings-error">{field.error}</span>
+					{/if}
+					<div class="settings-actions">
+						<button
+							class="action-btn"
+							onclick={() => handleSaveKey(provider)}
+							disabled={field.busy || field.input.trim() === ''}
+						>
+							Save
+						</button>
+						<button
+							class="action-btn"
+							onclick={() => handleRemoveKey(provider)}
+							disabled={field.busy || field.status === 'none'}
+						>
+							Remove
+						</button>
+					</div>
+				{/each}
 			</div>
 		{/if}
 		<div class="footer-row">

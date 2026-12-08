@@ -127,6 +127,29 @@ describe('provider payload contract', () => {
 		expect(payload.providers.map((p) => p.title)).toEqual(['Claude Usage', 'Kimi Usage']);
 	});
 
+	it('carries a monthly window only for providers that have one', () => {
+		const opencode: ProviderUsage = {
+			id: 'opencode',
+			title: 'OpenCode Go Usage',
+			status: 'ok',
+			sessionPercent: 30,
+			weeklyPercent: 100,
+			monthlyPercent: 50,
+			monthlyResetsAt: '2026-12-01T00:00:00.000Z',
+			models: [],
+			extra: { kind: 'none' }
+		};
+		// Rust serializes a missing window as null; 0 is a real figure. The
+		// popup's Monthly row is gated on exactly this distinction.
+		const fromRust: ProviderUsage = { ...kimi, monthlyPercent: null };
+		const hasMonthly = (p: ProviderUsage) => p.monthlyPercent != null;
+
+		expect(hasMonthly(opencode)).toBe(true);
+		expect(hasMonthly({ ...opencode, monthlyPercent: 0 })).toBe(true);
+		expect(hasMonthly(fromRust)).toBe(false);
+		expect(hasMonthly(claude)).toBe(false);
+	});
+
 	it('treats a keyless install as a Claude-only payload', () => {
 		const payload: UsageData = { providers: [claude], lastUpdatedAt: 0 };
 		expect(payload.providers).toHaveLength(1);
