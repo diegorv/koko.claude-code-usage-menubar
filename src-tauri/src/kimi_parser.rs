@@ -48,6 +48,8 @@ pub fn error_payload(status: ProviderStatus, message: &str) -> ProviderPayload {
         session_resets_at: None,
         weekly_percent: 0,
         weekly_resets_at: None,
+        monthly_percent: None,
+        monthly_resets_at: None,
         models: vec![],
         extra: ProviderExtra::Parallel {
             used: 0,
@@ -99,6 +101,8 @@ pub(crate) fn parse_api_response(json: &serde_json::Value) -> ProviderPayload {
         session_resets_at: detail["resetTime"].as_str().map(String::from),
         weekly_percent: quota_percent(&json["usage"]),
         weekly_resets_at: json["usage"]["resetTime"].as_str().map(String::from),
+        monthly_percent: None,
+        monthly_resets_at: None,
         // Kimi reports no per-model breakdown.
         models: Vec::<ModelPayload>::new(),
         extra: ProviderExtra::Parallel {

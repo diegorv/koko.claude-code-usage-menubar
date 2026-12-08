@@ -17,6 +17,10 @@ pub struct ProviderPayload {
     pub session_resets_at: Option<String>,
     pub weekly_percent: u32,
     pub weekly_resets_at: Option<String>,
+    /// None for providers with no monthly window; the popup then has no
+    /// Monthly row. The tray never draws it.
+    pub monthly_percent: Option<u32>,
+    pub monthly_resets_at: Option<String>,
     pub models: Vec<ModelPayload>,
     pub extra: ProviderExtra,
     pub error_message: Option<String>,
@@ -86,6 +90,8 @@ impl ProviderPayload {
             session_resets_at: None,
             weekly_percent: 0,
             weekly_resets_at: None,
+            monthly_percent: None,
+            monthly_resets_at: None,
             models: vec![],
             extra: ProviderExtra::ExtraUsage {
                 enabled: false,
@@ -202,6 +208,8 @@ pub(crate) fn parse_api_response(json: &serde_json::Value) -> ProviderPayload {
         weekly_resets_at: json["seven_day"]["resets_at"]
             .as_str()
             .map(String::from),
+        monthly_percent: None,
+        monthly_resets_at: None,
         models,
         extra: ProviderExtra::ExtraUsage {
             enabled: json["extra_usage"]["is_enabled"]
@@ -531,6 +539,8 @@ mod tests {
             session_resets_at: None,
             weekly_percent: 19,
             weekly_resets_at: None,
+            monthly_percent: None,
+            monthly_resets_at: None,
             models: vec![],
             extra: ProviderExtra::Parallel {
                 used: 6,
@@ -590,6 +600,8 @@ mod tests {
         assert_eq!(provider["status"], "ok");
         assert_eq!(provider["sessionPercent"], 45);
         assert_eq!(provider["weeklyPercent"], 67);
+        // No monthly window: null, which is what hides the popup's row.
+        assert_eq!(provider["monthlyPercent"], serde_json::Value::Null);
         assert_eq!(
             provider["sessionResetsAt"],
             "2024-01-01T00:00:00Z"

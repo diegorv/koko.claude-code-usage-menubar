@@ -1,6 +1,7 @@
 mod commands;
 mod gpt_parser;
 mod kimi_parser;
+mod opencode_parser;
 mod parser;
 mod state;
 pub(crate) mod tray_icon;

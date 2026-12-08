@@ -475,6 +475,8 @@ mod tests {
             session_resets_at: None,
             weekly_percent: weekly,
             weekly_resets_at: None,
+            monthly_percent: None,
+            monthly_resets_at: None,
             models: vec![],
             extra: ProviderExtra::ExtraUsage {
                 enabled: false,

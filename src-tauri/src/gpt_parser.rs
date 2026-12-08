@@ -52,6 +52,8 @@ pub fn error_payload(status: ProviderStatus, message: &str) -> ProviderPayload {
         session_resets_at: None,
         weekly_percent: 0,
         weekly_resets_at: None,
+        monthly_percent: None,
+        monthly_resets_at: None,
         models: vec![],
         extra: ProviderExtra::None,
         error_message: Some(message.to_string()),
@@ -100,6 +102,8 @@ pub(crate) fn parse_api_response(json: &serde_json::Value) -> ProviderPayload {
         session_resets_at: session.and_then(resets_at),
         weekly_percent: weekly.map(used_percent).unwrap_or(0),
         weekly_resets_at: weekly.and_then(resets_at),
+        monthly_percent: None,
+        monthly_resets_at: None,
         // Separate per-model limits (GPT-5.3-Codex-Spark so far), the
         // counterpart of Claude's weekly_scoped entries. Shown by their weekly
         // window, like Claude's models; an entry without one is skipped. Not
