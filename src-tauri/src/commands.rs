@@ -4,6 +4,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::gpt_parser;
 use crate::kimi_parser;
+use crate::opencode_parser;
 use crate::parser::{self, ProviderPayload, ProviderStatus, UsagePayload};
 use crate::state::{PayloadCache, ProviderSettings, ProviderSettingsState, TokenCache, UsagePoller};
 
@@ -19,6 +20,7 @@ const MIN_FETCH_INTERVAL_SECS: u64 = 30;
 const USAGE_API_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const KIMI_API_URL: &str = "https://api.kimi.com/coding/v1/usages";
 const GPT_API_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
+const OPENCODE_API_URL: &str = "https://opencode.ai/inference/go/v1/usage";
 
 // --- Usage fetching (internal) ---
 
@@ -36,10 +38,11 @@ where
 }
 
 /// Fetches the enabled providers concurrently and assembles one payload, in a
-/// fixed order: Claude, Kimi, GPT. A provider that is disabled in Settings is
-/// never fetched — no keychain read, no request — and is omitted, as is Kimi
-/// without a key and GPT without a Codex login, so a keyless install with
-/// default settings behaves exactly as a Claude-only build.
+/// fixed order: Claude, Kimi, GPT, OpenCode. A provider that is disabled in
+/// Settings is never fetched — no keychain read, no request — and is omitted,
+/// as are Kimi and OpenCode without a key and GPT without a Codex login, so a
+/// keyless install with default settings behaves exactly as a Claude-only
+/// build.
 ///
 /// Takes the `AppHandle` rather than the state refs so each provider's
 /// keychain read can be moved to the blocking pool, which needs an owned
@@ -51,7 +54,7 @@ async fn fetch_usage_payload(app: &AppHandle) -> UsagePayload {
     payload_cache.mark_fetch_start();
 
     let settings = app.state::<ProviderSettingsState>().get();
-    let (claude, kimi, gpt) = tokio::join!(
+    let (claude, kimi, gpt, opencode) = tokio::join!(
         async {
             if settings.claude.enabled {
                 Some(fetch_claude_provider(app.clone()).await)
@@ -73,9 +76,16 @@ async fn fetch_usage_payload(app: &AppHandle) -> UsagePayload {
                 None
             }
         },
+        async {
+            if settings.opencode.enabled {
+                fetch_opencode_provider().await
+            } else {
+                None
+            }
+        },
     );
 
-    let providers = [claude, kimi, gpt].into_iter().flatten().collect();
+    let providers = [claude, kimi, gpt, opencode].into_iter().flatten().collect();
     let payload = UsagePayload::new(providers);
 
     // Stored unconditionally. Keeping the last *ok* payload instead — which is
@@ -247,6 +257,48 @@ async fn fetch_gpt_provider() -> Option<ProviderPayload> {
     Some(gpt_parser::classify(status, retry_after, &body))
 }
 
+/// Same contract as `fetch_kimi_provider`: `None` when no key is usable, and
+/// the key is kept on an auth error.
+async fn fetch_opencode_provider() -> Option<ProviderPayload> {
+    let key = match on_keychain_thread(|| crate::state::key_store::OPENCODE_GO.read()).await {
+        Ok(Ok(Some(key))) => key,
+        _ => return None,
+    };
+
+    let response = match HTTP_CLIENT
+        .get(OPENCODE_API_URL)
+        .header("Authorization", format!("Bearer {}", key))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return Some(opencode_parser::error_payload(
+                ProviderStatus::Error,
+                &format!("Request failed: {}", e),
+            ))
+        }
+    };
+
+    let status = response.status().as_u16();
+    let retry_after = response
+        .headers()
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+    let body = match response.text().await {
+        Ok(b) => b,
+        Err(e) => {
+            return Some(opencode_parser::error_payload(
+                ProviderStatus::Error,
+                &format!("Failed to read response: {}", e),
+            ))
+        }
+    };
+
+    Some(opencode_parser::classify(status, retry_after, &body))
+}
+
 // --- Refresh cycle ---
 
 /// Per-provider tray identity, in one place: the one-letter row label, the
@@ -255,6 +307,7 @@ fn tray_identity(id: &str) -> (char, Rgba<u8>, &'static str) {
     match id {
         "kimi" => ('K', crate::tray_icon::COLOR_KIMI, "Kimi"),
         "gpt" => ('G', crate::tray_icon::COLOR_GPT, "GPT"),
+        "opencode" => ('O', crate::tray_icon::COLOR_OPENCODE, "OpenCode Go"),
         _ => ('C', crate::tray_icon::COLOR_CLAUDE, "Claude"),
     }
 }
@@ -460,6 +513,35 @@ pub async fn has_kimi_key() -> Result<bool, String> {
     on_keychain_thread(|| crate::state::key_store::KIMI.exists()).await?
 }
 
+// --- OpenCode Go API key management ---
+//
+// Same three commands as Kimi's, with the same contracts: async so the
+// keychain call stays off the IPC thread, a refresh spawned after a change,
+// and booleans only across IPC.
+
+#[tauri::command]
+pub async fn save_opencode_key(app: AppHandle, key: String) -> Result<(), String> {
+    on_keychain_thread(move || crate::state::key_store::OPENCODE_GO.save(&key)).await??;
+    tauri::async_runtime::spawn(async move {
+        do_refresh_cycle(&app).await;
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_opencode_key(app: AppHandle) -> Result<(), String> {
+    on_keychain_thread(|| crate::state::key_store::OPENCODE_GO.remove()).await??;
+    tauri::async_runtime::spawn(async move {
+        do_refresh_cycle(&app).await;
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn has_opencode_key() -> Result<bool, String> {
+    on_keychain_thread(|| crate::state::key_store::OPENCODE_GO.exists()).await?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -491,13 +573,15 @@ mod tests {
         ProviderSettings::default()
     }
 
-    /// All three enabled, with the given tray picks.
+    /// All providers enabled, with the given tray picks; OpenCode is off the
+    /// tray unless a test picks it.
     fn tray_picks(claude: bool, kimi: bool, gpt: bool) -> ProviderSettings {
         let on = |tray| ProviderToggle { enabled: true, tray };
         ProviderSettings {
             claude: on(claude),
             kimi: on(kimi),
             gpt: on(gpt),
+            opencode: on(false),
         }
     }
 
@@ -696,6 +780,48 @@ mod tests {
         ]);
         let rows = tray_rows(&payload, &tray_picks(false, false, true)).unwrap();
         assert_eq!(labels(&rows), vec!['C', 'K']);
+    }
+
+    #[test]
+    fn every_provider_has_its_own_label_and_color() {
+        // tray_identity falls back to Claude's identity, so a provider missing
+        // from it still compiles and paints its numbers as Claude's.
+        let ids = ["claude", "kimi", "gpt", "opencode"];
+        for (i, a) in ids.iter().enumerate() {
+            for b in &ids[i + 1..] {
+                let (a_label, a_color, a_name) = tray_identity(a);
+                let (b_label, b_color, b_name) = tray_identity(b);
+                assert_ne!(a_label, b_label, "{a} and {b} share a label");
+                assert_ne!(a_color, b_color, "{a} and {b} share a color");
+                assert_ne!(a_name, b_name, "{a} and {b} share a name");
+            }
+        }
+    }
+
+    #[test]
+    fn a_picked_opencode_paints_its_rolling_and_weekly_figures() {
+        let payload = UsagePayload::new(vec![
+            provider("claude", ProviderStatus::Ok, 45, 67),
+            provider("opencode", ProviderStatus::Ok, 30, 80),
+        ]);
+        let mut settings = tray_picks(true, false, false);
+        settings.opencode.tray = true;
+        let rows = tray_rows(&payload, &settings).unwrap();
+        assert_eq!(labels(&rows), vec!['C', 'O']);
+        assert_eq!(rows[1].1, Some(30.0 / 100.0));
+        assert_eq!(rows[1].2, 80.0 / 100.0);
+        assert_eq!(rows[1].3, crate::tray_icon::COLOR_OPENCODE);
+        assert_eq!(tray_tooltip(&payload, &settings), "Claude + OpenCode Go Usage");
+    }
+
+    #[test]
+    fn opencode_stays_off_the_tray_by_default() {
+        let payload = UsagePayload::new(vec![
+            provider("claude", ProviderStatus::Ok, 45, 67),
+            provider("opencode", ProviderStatus::Ok, 30, 80),
+        ]);
+        let rows = tray_rows(&payload, &defaults()).unwrap();
+        assert_eq!(labels(&rows), vec!['C']);
     }
 
     #[test]

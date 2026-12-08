@@ -30,6 +30,9 @@ pub fn run() {
             commands::save_kimi_key,
             commands::delete_kimi_key,
             commands::has_kimi_key,
+            commands::save_opencode_key,
+            commands::delete_opencode_key,
+            commands::has_opencode_key,
             commands::set_provider_settings,
         ])
         .setup(setup_app)

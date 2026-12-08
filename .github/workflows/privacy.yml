@@ -132,8 +132,12 @@ jobs:
             # src/commands.rs and called with the keychain OAuth token.
             api\.anthropic\.com
             # The Kimi usage endpoint: KIMI_API_URL in src/commands.rs,
-            # called with the Keychain-stored API key (kimi_key.rs).
+            # called with the Keychain-stored API key (key_store.rs).
             api\.kimi\.com
+            # The OpenCode Go usage endpoint: OPENCODE_API_URL in
+            # src/commands.rs, called with the Keychain-stored API key
+            # (key_store.rs).
+            opencode\.ai
             # The ChatGPT/Codex plan usage endpoint: GPT_API_URL in
             # src/commands.rs, called with the token Codex CLI keeps in
             # ~/.codex/auth.json (gpt_auth.rs).

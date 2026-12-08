@@ -31,6 +31,12 @@ pub const KIMI: KeyStore = KeyStore {
     label: "Kimi API key",
 };
 
+pub const OPENCODE_GO: KeyStore = KeyStore {
+    service: "koko-opencode-go-api-key",
+    account: "opencode-go",
+    label: "OpenCode Go API key",
+};
+
 /// A hung `security` call would block the caller, so every invocation is
 /// bounded — same rationale as token_cache.rs.
 #[cfg(target_os = "macos")]
@@ -313,6 +319,42 @@ fn run_security_with_stdin(_args: &[String], _stdin_payload: &str) -> Result<Sec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_store_targets_its_own_keychain_item() {
+        // Lookups match on the service alone, so a shared service would make
+        // removing one key delete the other.
+        assert_ne!(KIMI.service, OPENCODE_GO.service);
+        assert_eq!(
+            OPENCODE_GO.save_args(),
+            vec![
+                "add-generic-password",
+                "-s",
+                "koko-opencode-go-api-key",
+                "-a",
+                "opencode-go",
+                "-U",
+                "-w",
+            ]
+        );
+        assert_eq!(
+            OPENCODE_GO.read_args(),
+            vec!["find-generic-password", "-s", "koko-opencode-go-api-key", "-w"]
+        );
+        assert_eq!(
+            OPENCODE_GO.delete_args(),
+            vec!["delete-generic-password", "-s", "koko-opencode-go-api-key"]
+        );
+        let exists = OPENCODE_GO.exists_args();
+        assert_eq!(exists, vec!["find-generic-password", "-s", "koko-opencode-go-api-key"]);
+        assert!(!exists.iter().any(|a| a == "-w"));
+    }
+
+    #[test]
+    fn error_messages_name_the_store() {
+        let err = OPENCODE_GO.save("  ").unwrap_err();
+        assert_eq!(err, "OpenCode Go API key is empty");
+    }
 
     #[test]
     fn save_args_update_the_item_in_place_without_the_key() {

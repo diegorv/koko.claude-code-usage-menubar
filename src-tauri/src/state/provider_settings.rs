@@ -19,6 +19,7 @@ pub struct ProviderSettings {
     pub claude: ProviderToggle,
     pub kimi: ProviderToggle,
     pub gpt: ProviderToggle,
+    pub opencode: ProviderToggle,
 }
 
 impl Default for ProviderSettings {
@@ -26,12 +27,14 @@ impl Default for ProviderSettings {
     /// the tray (Kimi still appears only once a key is saved). GPT is opt-in —
     /// its credentials are found on disk rather than pasted, so defaulting it
     /// on would start sending a token to a new host just because Codex CLI
-    /// happens to be installed.
+    /// happens to be installed. OpenCode Go's key is pasted, like Kimi's, so it
+    /// is on — but off the tray, whose two rows Claude and Kimi already fill.
     fn default() -> Self {
         Self {
             claude: ProviderToggle { enabled: true, tray: true },
             kimi: ProviderToggle { enabled: true, tray: true },
             gpt: ProviderToggle { enabled: false, tray: false },
+            opencode: ProviderToggle { enabled: true, tray: false },
         }
     }
 }
@@ -43,6 +46,7 @@ impl ProviderSettings {
             "claude" => self.claude,
             "kimi" => self.kimi,
             "gpt" => self.gpt,
+            "opencode" => self.opencode,
             _ => return false,
         };
         toggle.enabled && toggle.tray
@@ -102,6 +106,33 @@ mod tests {
         .unwrap();
         assert!(!s.claude.enabled);
         assert_eq!(s.kimi, ProviderSettings::default().kimi);
+    }
+
+    #[test]
+    fn opencode_defaults_on_but_off_the_tray() {
+        // On is safe: without a pasted key it is never fetched. Off the tray
+        // because Claude and Kimi already fill both rows.
+        let s = ProviderSettings::default();
+        assert!(s.opencode.enabled);
+        assert!(!s.in_tray("opencode"));
+    }
+
+    #[test]
+    fn settings_saved_before_opencode_existed_give_it_the_default() {
+        let s: ProviderSettings = serde_json::from_value(serde_json::json!({
+            "claude": {"enabled": true, "tray": true},
+            "kimi": {"enabled": true, "tray": true},
+            "gpt": {"enabled": false, "tray": false}
+        }))
+        .unwrap();
+        assert_eq!(s.opencode, ProviderSettings::default().opencode);
+    }
+
+    #[test]
+    fn a_picked_opencode_is_in_the_tray() {
+        let mut s = ProviderSettings::default();
+        s.opencode = ProviderToggle { enabled: true, tray: true };
+        assert!(s.in_tray("opencode"));
     }
 
     #[test]
