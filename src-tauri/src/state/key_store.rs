@@ -1,7 +1,8 @@
-// Storage for the Kimi API key. Mirrors the token_cache.rs pattern: all
-// keychain access goes through `/usr/bin/security` (Apple-signed, stable
-// designated requirement, so a grant holds across rebuilds) — never the
-// in-process Keychain API, never plaintext files.
+// Storage for API keys the user pastes into Settings, one keychain item per
+// `KeyStore`. Mirrors the token_cache.rs pattern: all keychain access goes
+// through `/usr/bin/security` (Apple-signed, stable designated requirement, so
+// a grant holds across rebuilds) — never the in-process Keychain API, never
+// plaintext files.
 //
 // The boundary is IPC, not this module: `read` returns the key into Rust
 // memory for the fetch layer, but the key must never cross to the frontend —
@@ -15,28 +16,25 @@
 // command to be prompted (recommended)". So `save` passes a bare `-w` and
 // writes the secret to the child's stdin instead.
 
-const SERVICE_NAME: &str = "koko-kimi-api-key";
-const ACCOUNT_NAME: &str = "kimi";
+/// One pasted key. Lookups match on `service` alone, so every store needs its
+/// own service name — a shared one would make delete, exists and read ambiguous.
+pub struct KeyStore {
+    service: &'static str,
+    account: &'static str,
+    /// Names the key in error messages.
+    label: &'static str,
+}
+
+pub const KIMI: KeyStore = KeyStore {
+    service: "koko-kimi-api-key",
+    account: "kimi",
+    label: "Kimi API key",
+};
 
 /// A hung `security` call would block the caller, so every invocation is
 /// bounded — same rationale as token_cache.rs.
 #[cfg(target_os = "macos")]
 const SECURITY_CMD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
-
-/// No key here — a bare trailing `-w` makes `security` read the secret from
-/// stdin instead of argv. `-U` updates in place, so saving twice rotates the
-/// key instead of failing with a duplicate-item error.
-fn save_args() -> Vec<String> {
-    vec![
-        "add-generic-password".to_string(),
-        "-s".to_string(),
-        SERVICE_NAME.to_string(),
-        "-a".to_string(),
-        ACCOUNT_NAME.to_string(),
-        "-U".to_string(),
-        "-w".to_string(),
-    ]
-}
 
 /// `security` prompts for the secret twice (value, then confirmation) and
 /// reads both from stdin when it has no terminal. A single line makes the two
@@ -55,35 +53,6 @@ fn strip_password_prompts(stderr: &str) -> String {
         .replace("retype password for new item: ", "")
 }
 
-fn delete_args() -> Vec<String> {
-    vec![
-        "delete-generic-password".to_string(),
-        "-s".to_string(),
-        SERVICE_NAME.to_string(),
-    ]
-}
-
-/// No `-w`: the exit status alone answers "is it there", and `-w` would make
-/// `security` decrypt the secret and print it just to have it discarded.
-fn exists_args() -> Vec<String> {
-    vec![
-        "find-generic-password".to_string(),
-        "-s".to_string(),
-        SERVICE_NAME.to_string(),
-    ]
-}
-
-/// `-w` prints the secret — and only the secret — on stdout. Only `read` uses
-/// this, and only it pipes stdout.
-fn read_args() -> Vec<String> {
-    vec![
-        "find-generic-password".to_string(),
-        "-s".to_string(),
-        SERVICE_NAME.to_string(),
-        "-w".to_string(),
-    ]
-}
-
 /// stderr-only error strings: stdout of a keychain command can carry the
 /// secret, so it must never reach an error message.
 fn describe_failure(action: &str, stderr: &str) -> String {
@@ -95,77 +64,126 @@ fn describe_failure(action: &str, stderr: &str) -> String {
     }
 }
 
-pub fn save(key: &str) -> Result<(), String> {
-    // Trimmed: keys are pasted, and paste often carries a trailing newline.
-    let key = key.trim();
-    if key.is_empty() {
-        return Err("Kimi API key is empty".to_string());
+impl KeyStore {
+    /// No key here — a bare trailing `-w` makes `security` read the secret from
+    /// stdin instead of argv. `-U` updates in place, so saving twice rotates the
+    /// key instead of failing with a duplicate-item error.
+    fn save_args(&self) -> Vec<String> {
+        vec![
+            "add-generic-password".to_string(),
+            "-s".to_string(),
+            self.service.to_string(),
+            "-a".to_string(),
+            self.account.to_string(),
+            "-U".to_string(),
+            "-w".to_string(),
+        ]
     }
-    let outcome = run_security_with_stdin(&save_args(), &save_stdin(key))?;
-    if !outcome.success {
-        return Err(describe_failure(
-            "save the Kimi API key",
-            &strip_password_prompts(&outcome.stderr),
-        ));
-    }
-    // Exit 0 does not mean the right value landed: if `security` ever reads
-    // the secret from somewhere other than our stdin it stores an empty
-    // password and still succeeds. Read it back rather than report a save
-    // that silently stored nothing.
-    match read() {
-        Ok(Some(stored)) if stored == key => Ok(()),
-        Ok(_) => Err("Saved the Kimi API key but read it back empty".to_string()),
-        Err(e) => Err(e),
-    }
-}
 
-pub fn remove() -> Result<(), String> {
-    let outcome = run_security(&delete_args())?;
-    remove_result(&outcome)
-}
-
-/// Deleting an absent key is success — the desired end state already holds.
-/// `security` reports errSecItemNotFound with the SecKeychainSearchCopyNext
-/// symbol on stderr; surfacing it as an error would only punish a retry.
-/// Match the symbol, not the English sentence — the sentence is localized.
-fn remove_result(outcome: &SecurityOutcome) -> Result<(), String> {
-    if outcome.success || outcome.stderr.contains("SecKeychainSearchCopyNext") {
-        Ok(())
-    } else {
-        Err(describe_failure("remove the Kimi API key", &outcome.stderr))
+    fn delete_args(&self) -> Vec<String> {
+        vec![
+            "delete-generic-password".to_string(),
+            "-s".to_string(),
+            self.service.to_string(),
+        ]
     }
-}
 
-/// Whether a key is stored. Exit status only — the item is matched but never
-/// decrypted, so this cannot expose the secret even to a nulled stdout.
-pub fn exists() -> Result<bool, String> {
-    let outcome = run_security(&exists_args())?;
-    Ok(outcome.success)
-}
+    /// No `-w`: the exit status alone answers "is it there", and `-w` would make
+    /// `security` decrypt the secret and print it just to have it discarded.
+    fn exists_args(&self) -> Vec<String> {
+        vec![
+            "find-generic-password".to_string(),
+            "-s".to_string(),
+            self.service.to_string(),
+        ]
+    }
 
-/// Reads the stored key into process memory. Unlike `exists`, stdout — the
-/// secret — is piped instead of nulled. The value is for the Rust fetch layer
-/// only: it must never cross IPC, and error strings stay stderr-only.
-///
-/// `Ok(None)` covers both "no item stored" (errSecItemNotFound) and a blank
-/// value; infra failures (spawn, timeout) surface as `Err` so the caller can
-/// decide — the fetch layer treats them as "no usable key" and omits the
-/// provider rather than erroring every cycle.
-///
-/// Called once per poll cycle with no caching floor (unlike token_cache's
-/// 10-minute minimum): this item is created by `/usr/bin/security` itself, so
-/// its ACL trusts that binary and reads never prompt. The floor exists for
-/// the Claude item, whose ACL belongs to another app's binary.
-pub fn read() -> Result<Option<String>, String> {
-    let outcome = run_security_capturing_stdout(&read_args())?;
-    if !outcome.success {
-        return Ok(None);
+    /// `-w` prints the secret — and only the secret — on stdout. Only `read` uses
+    /// this, and only it pipes stdout.
+    fn read_args(&self) -> Vec<String> {
+        vec![
+            "find-generic-password".to_string(),
+            "-s".to_string(),
+            self.service.to_string(),
+            "-w".to_string(),
+        ]
     }
-    let key = outcome.stdout.unwrap_or_default().trim().to_string();
-    if key.is_empty() {
-        return Ok(None);
+
+    pub fn save(&self, key: &str) -> Result<(), String> {
+        // Trimmed: keys are pasted, and paste often carries a trailing newline.
+        let key = key.trim();
+        if key.is_empty() {
+            return Err(format!("{} is empty", self.label));
+        }
+        let outcome = run_security_with_stdin(&self.save_args(), &save_stdin(key))?;
+        if !outcome.success {
+            return Err(describe_failure(
+                &format!("save the {}", self.label),
+                &strip_password_prompts(&outcome.stderr),
+            ));
+        }
+        // Exit 0 does not mean the right value landed: if `security` ever reads
+        // the secret from somewhere other than our stdin it stores an empty
+        // password and still succeeds. Read it back rather than report a save
+        // that silently stored nothing.
+        match self.read() {
+            Ok(Some(stored)) if stored == key => Ok(()),
+            Ok(_) => Err(format!("Saved the {} but read it back empty", self.label)),
+            Err(e) => Err(e),
+        }
     }
-    Ok(Some(key))
+
+    pub fn remove(&self) -> Result<(), String> {
+        let outcome = run_security(&self.delete_args())?;
+        self.remove_result(&outcome)
+    }
+
+    /// Deleting an absent key is success — the desired end state already holds.
+    /// `security` reports errSecItemNotFound with the SecKeychainSearchCopyNext
+    /// symbol on stderr; surfacing it as an error would only punish a retry.
+    /// Match the symbol, not the English sentence — the sentence is localized.
+    fn remove_result(&self, outcome: &SecurityOutcome) -> Result<(), String> {
+        if outcome.success || outcome.stderr.contains("SecKeychainSearchCopyNext") {
+            Ok(())
+        } else {
+            Err(describe_failure(
+                &format!("remove the {}", self.label),
+                &outcome.stderr,
+            ))
+        }
+    }
+
+    /// Whether a key is stored. Exit status only — the item is matched but never
+    /// decrypted, so this cannot expose the secret even to a nulled stdout.
+    pub fn exists(&self) -> Result<bool, String> {
+        let outcome = run_security(&self.exists_args())?;
+        Ok(outcome.success)
+    }
+
+    /// Reads the stored key into process memory. Unlike `exists`, stdout — the
+    /// secret — is piped instead of nulled. The value is for the Rust fetch layer
+    /// only: it must never cross IPC, and error strings stay stderr-only.
+    ///
+    /// `Ok(None)` covers both "no item stored" (errSecItemNotFound) and a blank
+    /// value; infra failures (spawn, timeout) surface as `Err` so the caller can
+    /// decide — the fetch layer treats them as "no usable key" and omits the
+    /// provider rather than erroring every cycle.
+    ///
+    /// Called once per poll cycle with no caching floor (unlike token_cache's
+    /// 10-minute minimum): this item is created by `/usr/bin/security` itself, so
+    /// its ACL trusts that binary and reads never prompt. The floor exists for
+    /// the Claude item, whose ACL belongs to another app's binary.
+    pub fn read(&self) -> Result<Option<String>, String> {
+        let outcome = run_security_capturing_stdout(&self.read_args())?;
+        if !outcome.success {
+            return Ok(None);
+        }
+        let key = outcome.stdout.unwrap_or_default().trim().to_string();
+        if key.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(key))
+    }
 }
 
 struct SecurityOutcome {
@@ -300,7 +318,7 @@ mod tests {
     fn save_args_update_the_item_in_place_without_the_key() {
         // `-w` is bare and last: the secret goes over stdin, never argv, which
         // any process running as this user could read with `ps -ww`.
-        let args = save_args();
+        let args = KIMI.save_args();
         assert_eq!(
             args,
             vec![
@@ -341,14 +359,14 @@ mod tests {
     #[test]
     fn delete_args_target_only_the_service() {
         assert_eq!(
-            delete_args(),
+            KIMI.delete_args(),
             vec!["delete-generic-password", "-s", "koko-kimi-api-key"]
         );
     }
 
     #[test]
     fn exists_args_never_decrypt_the_secret() {
-        let args = exists_args();
+        let args = KIMI.exists_args();
         assert_eq!(args, vec!["find-generic-password", "-s", "koko-kimi-api-key"]);
         assert!(!args.iter().any(|a| a == "-w"), "exists must not ask for the password");
     }
@@ -356,7 +374,7 @@ mod tests {
     #[test]
     fn read_args_ask_for_the_password() {
         assert_eq!(
-            read_args(),
+            KIMI.read_args(),
             vec!["find-generic-password", "-s", "koko-kimi-api-key", "-w"]
         );
     }
@@ -384,7 +402,7 @@ mod tests {
             stderr: "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.".to_string(),
             stdout: None,
         };
-        assert!(remove_result(&not_found).is_ok());
+        assert!(KIMI.remove_result(&not_found).is_ok());
     }
 
     #[test]
@@ -395,7 +413,7 @@ mod tests {
             stderr: "security: SecKeychainSearchCopyNext: O item especificado não foi encontrado.".to_string(),
             stdout: None,
         };
-        assert!(remove_result(&not_found).is_ok());
+        assert!(KIMI.remove_result(&not_found).is_ok());
     }
 
     #[test]
@@ -405,14 +423,14 @@ mod tests {
             stderr: "authorization denied".to_string(),
             stdout: None,
         };
-        let err = remove_result(&denied).unwrap_err();
+        let err = KIMI.remove_result(&denied).unwrap_err();
         assert!(err.contains("authorization denied"));
         assert!(err.contains("remove the Kimi API key"));
     }
 
     #[test]
     fn save_rejects_a_blank_key_before_touching_the_keychain() {
-        let err = save("  \n ").unwrap_err();
+        let err = KIMI.save("  \n ").unwrap_err();
         assert!(err.contains("empty"), "unexpected error: {}", err);
     }
 }

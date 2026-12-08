@@ -157,7 +157,7 @@ async fn fetch_claude_provider(app: AppHandle) -> ProviderPayload {
 /// heals on the next cycle. On 401 the key is kept (kimi_parser classifies;
 /// nobody deletes).
 async fn fetch_kimi_provider() -> Option<ProviderPayload> {
-    let key = match on_keychain_thread(crate::state::kimi_key::read).await {
+    let key = match on_keychain_thread(|| crate::state::key_store::KIMI.read()).await {
         Ok(Ok(Some(key))) => key,
         _ => return None,
     };
@@ -428,7 +428,7 @@ pub async fn set_provider_settings(
 /// failed. `do_refresh_cycle` is the poll path and has no throttle.
 #[tauri::command]
 pub async fn save_kimi_key(app: AppHandle, key: String) -> Result<(), String> {
-    on_keychain_thread(move || crate::state::kimi_key::save(&key)).await??;
+    on_keychain_thread(move || crate::state::key_store::KIMI.save(&key)).await??;
     tauri::async_runtime::spawn(async move {
         do_refresh_cycle(&app).await;
     });
@@ -440,7 +440,7 @@ pub async fn save_kimi_key(app: AppHandle, key: String) -> Result<(), String> {
 /// throttle rationale as `save_kimi_key`).
 #[tauri::command]
 pub async fn delete_kimi_key(app: AppHandle) -> Result<(), String> {
-    on_keychain_thread(crate::state::kimi_key::remove).await??;
+    on_keychain_thread(|| crate::state::key_store::KIMI.remove()).await??;
     tauri::async_runtime::spawn(async move {
         do_refresh_cycle(&app).await;
     });
@@ -457,7 +457,7 @@ pub async fn delete_kimi_key(app: AppHandle) -> Result<(), String> {
 /// cannot help.
 #[tauri::command]
 pub async fn has_kimi_key() -> Result<bool, String> {
-    on_keychain_thread(crate::state::kimi_key::exists).await?
+    on_keychain_thread(|| crate::state::key_store::KIMI.exists()).await?
 }
 
 #[cfg(test)]

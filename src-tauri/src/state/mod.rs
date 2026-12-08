@@ -1,5 +1,5 @@
 pub(crate) mod gpt_auth;
-pub(crate) mod kimi_key;
+pub(crate) mod key_store;
 pub(crate) mod payload_cache;
 pub(crate) mod poller;
 pub(crate) mod provider_settings;
