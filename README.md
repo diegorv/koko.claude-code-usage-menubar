@@ -13,7 +13,7 @@ The percentages are baked into the tray icon image itself — no native menu, no
 > Pull requests and external contributions are not being accepted at this time — this is a solo project. Feel free to fork under the MIT license.
 
 > [!TIP]
-> Polls the public `/api/oauth/usage` endpoint every 2 minutes (~30 req/h), plus the Kimi usages endpoint if you configure a key and the ChatGPT usage endpoint if you turn GPT on, at the same interval. None is an inference call, and none affects your usage quota.
+> Polls the public `/api/oauth/usage` endpoint every 2 minutes (~30 req/h), plus the Kimi and OpenCode Go usage endpoints if you configure their keys and the ChatGPT usage endpoint if you turn GPT on, at the same interval. None is an inference call, and none affects your usage quota.
 
 ## Features
 
@@ -26,13 +26,20 @@ The percentages are baked into the tray icon image itself — no native menu, no
 - **429-aware** — respects `Retry-After` headers from both provider APIs
 - **Optional Kimi provider** — paste a Kimi API key in Settings and the popup grows a second section; the tray switches to one weekly row per provider (`C`/`K`). Without a key the app is Claude-only and makes no request to Kimi
 - **Optional GPT provider** — shows your ChatGPT plan's 5h and weekly limits (the ones Codex CLI tracks), using the login Codex CLI already keeps on disk. Off by default
-- **Per-provider toggles** — in Settings, turn each provider on or off and pick which ones go in the tray. The icon fits two rows (`C`/`K`/`G`), so with all three on, one stays in the popup only
+- **Optional OpenCode Go provider** — paste an OpenCode Go API key in Settings and the popup shows your 5h, weekly and monthly limits. In the popup only until you pick it for the tray. Without a key the app makes no request to OpenCode
+- **Per-provider toggles** — in Settings, turn each provider on or off and pick which ones go in the tray. The icon fits two rows (`C`/`K`/`G`/`O`), so the rest stay in the popup only
 
 ## Adding a Kimi key
 
 Optional. Open the popup, click **Settings**, paste your Kimi API key and hit **Save**.
 
 The key is stored in the macOS Keychain under the service `koko-kimi-api-key`, never in a file and never in the app's own storage. It stays on the Rust side — only booleans (`Saved` / `Not saved`) ever cross into the WebView. **Remove** deletes it and the popup drops the Kimi section on the next refresh.
+
+## Adding an OpenCode Go key
+
+Optional. Open the popup, click **Settings**, paste the API key you use for OpenCode Go and hit **Save**.
+
+It is stored the same way as the Kimi key, under the keychain service `koko-opencode-go-api-key`. The popup shows the three limits OpenCode Go reports: **Session (5h)**, **Weekly** and **Monthly**. OpenCode Go starts off the tray; to see it there, free a slot under **Settings → Providers** and tick its **Tray** box — the icon shows its 5h and weekly figures on an `O` row. A key without an active Go subscription shows the reason OpenCode gives instead of numbers.
 
 ## Using GPT
 
@@ -115,11 +122,12 @@ src-tauri/src/
   parser.rs         # Shared payload types + the Claude response parser
   kimi_parser.rs    # The Kimi response parser
   gpt_parser.rs     # The ChatGPT/Codex plan response parser
+  opencode_parser.rs # The OpenCode Go response parser
   tray_icon.rs      # RGBA tray icon generator with baked-in percentages
   lib.rs            # Setup: tray, popup window, Liquid Glass material
   state/
     token_cache.rs  # Claude OAuth token, read via /usr/bin/security
-    kimi_key.rs     # Kimi API key, stored via /usr/bin/security
+    key_store.rs    # Pasted API keys (Kimi, OpenCode Go), stored via /usr/bin/security
     gpt_auth.rs     # ChatGPT token, read (never written) from Codex CLI's auth.json
     provider_settings.rs # Which providers are fetched and which reach the tray
     payload_cache.rs# Last payload + fetch timestamp behind the 30s throttle
@@ -139,8 +147,8 @@ See [CLAUDE.md](CLAUDE.md) for the longer write-up — including the macOS trans
 ## Privacy
 
 - No analytics, no telemetry, no accounts
-- Up to three outbound calls, all plain GETs and all made from Rust: `https://api.anthropic.com/api/oauth/usage` while Claude is on, `https://api.kimi.com/coding/v1/usages` only when a Kimi key is configured, and `https://chatgpt.com/backend-api/wham/usage` only when GPT is turned on. A provider turned off in Settings is not contacted at all. The allowed hosts are enforced by the [privacy workflow](.github/workflows/privacy.yml), which fails CI on any new host — not by the CSP in `tauri.conf.json`, which governs the WebView and never sees these requests
-- Your Claude OAuth token and your Kimi API key both stay in the macOS Keychain, read and written by shelling out to `/usr/bin/security`. Neither ever crosses into the WebView, and the Kimi key is passed to that subprocess on stdin so it never appears in a process argument list
+- Up to four outbound calls, all plain GETs and all made from Rust: `https://api.anthropic.com/api/oauth/usage` while Claude is on, `https://api.kimi.com/coding/v1/usages` only when a Kimi key is configured, `https://chatgpt.com/backend-api/wham/usage` only when GPT is turned on, and `https://opencode.ai/inference/go/v1/usage` only when an OpenCode Go key is configured. A provider turned off in Settings is not contacted at all. The allowed hosts are enforced by the [privacy workflow](.github/workflows/privacy.yml), which fails CI on any new host — not by the CSP in `tauri.conf.json`, which governs the WebView and never sees these requests
+- Your Claude OAuth token and your Kimi and OpenCode Go API keys stay in the macOS Keychain, read and written by shelling out to `/usr/bin/security`. None ever crosses into the WebView, and a pasted key is passed to that subprocess on stdin so it never appears in a process argument list
 - The ChatGPT token is read from Codex CLI's `auth.json` on the Rust side and sent only to `chatgpt.com`. It never crosses into the WebView, and error messages never quote that file
 
 ## IDE Setup
